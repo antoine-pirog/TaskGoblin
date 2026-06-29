@@ -10,6 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<script src="fun.js"></script>
 </head>
 <body>
 <div id="app">
@@ -23,7 +24,6 @@
         <h1>Task Goblin</h1>
         <p>
           <span id="subtitle"></span>
-           <script src="fun.js"></script>
         </p>
       </div>
     </div>
@@ -298,7 +298,7 @@
     saveState();
     closeAddModal();
     render();
-    showToast("Nom nom nom ... Added to your " + formatMinutes(selectedBin) + " pocket.");
+    showToast(getRandomAddedMsg());
   });
   taskTitleInput.addEventListener("keydown", function(e){
     if(e.key === "Enter"){ document.getElementById("confirmAdd").click(); }
@@ -472,7 +472,7 @@
     closeFocusOverlayUI();
     hideMiniChip();
     render();
-    showToast("Nice — done. ✓");
+    showToast(getRandomDoneMsg() + " ✓");
   });
 
   document.getElementById("focusMinimize").addEventListener("click", function(){

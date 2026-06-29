@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Task Goblin</title>
+<meta name="description" content="The art of opportunistic accomplishment." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='42' fill='%235FA8A3'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <!-- <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#0E2422" stroke-width="2"/><path d="M12 7v5l3.5 2" stroke="#0E2422" stroke-width="2" stroke-linecap="round"/></svg> -->
+      </div>
+      <div class="brand-text">
+        <h1>Task Goblin</h1>
+        <p>
+          <span id="subtitle"></span>
+           <script src="fun.js"></script>
+        </p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-primary" id="openAdd">+ Task</button>
+      <button class="btn btn-ghost btn-icon" id="openSettings" aria-label="Settings" title="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main class="board" id="board"></main>
+
+</div>
+
+<!-- Add task modal -->
+<div class="overlay" id="addOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="addTitle">
+  <div class="modal">
+    <h2 id="addTitle">New pocket task</h2>
+    <label for="taskTitleInput">What needs doing?</label>
+    <input type="text" id="taskTitleInput" maxlength="80" placeholder="e.g. Reply to Sam's email" />
+    <label style="margin-top:14px;">How long will it take?</label>
+    <div class="bin-picker" id="binPicker"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="cancelAdd">Cancel</button>
+      <button class="btn btn-primary" id="confirmAdd">Add task</button>
+    </div>
+  </div>
+</div>
+
+<!-- Focus / countdown overlay -->
+<div class="overlay" id="focusOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="focusTitle">
+  <div class="focus-card" id="focusCard">
+    <span class="focus-bin" id="focusBin"></span>
+    <h2 id="focusTitle"></h2>
+    <div class="ring-wrap">
+      <svg class="ring" viewBox="0 0 200 200">
+        <circle class="ring-track" cx="100" cy="100" r="90"></circle>
+        <circle class="ring-progress" id="ringProgress" cx="100" cy="100" r="90"></circle>
+      </svg>
+      <div class="timer mono" id="focusTimer">00:00</div>
+    </div>
+    <div class="focus-actions">
+      <button class="btn btn-ghost" id="focusPause">Pause</button>
+      <button class="btn btn-ghost" id="focusStop">Stop</button>
+      <button class="btn btn-primary" id="focusDone">Mark done ✓</button>
+    </div>
+    <button class="focus-minimize" id="focusMinimize">Minimize — keep timing in the background</button>
+  </div>
+</div>
+
+<!-- Settings modal -->
+<div class="overlay" id="settingsOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="modal">
+    <h2 id="settingsTitle">Settings</h2>
+
+    <h3>Pocket sizes (minutes)</h3>
+    <div class="bin-editor" id="binEditor"></div>
+    <div class="settings-row" style="margin-top:10px;">
+      <button class="btn btn-ghost" id="saveBinsBtn">Save sizes</button>
+      <button class="btn btn-ghost" id="resetBinsBtn">Reset to defaults</button>
+    </div>
+
+    <h3>Backup</h3>
+    <div class="settings-row">
+      <button class="btn btn-ghost" id="exportBtn">Export backup</button>
+      <button class="btn btn-ghost" id="importBtn">Import backup</button>
+      <input type="file" id="importFile" accept="application/json" hidden />
+    </div>
+
+    <h3>Danger zone</h3>
+    <div class="settings-row">
+      <button class="btn btn-danger" id="clearAllBtn">Delete all tasks</button>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn btn-primary" id="closeSettings">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Floating mini timer chip -->
+<button class="mini-chip" id="miniChip" hidden>
+  <span class="mini-dot"></span>
+  <span class="mini-text" id="miniText"></span>
+  <span class="mini-time mono" id="miniTime"></span>
+</button>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------------- Storage ---------------- */
+  var STORAGE_KEY = "taskGoblin.v1";
+  var DEFAULT_BINS = [5,10,20,30,60];
+
+  function loadState(){
+    try{
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if(!raw) return { tasks: [], bins: DEFAULT_BINS.slice(), focus: null };
+      var parsed = JSON.parse(raw);
+      if(!Array.isArray(parsed.tasks)) parsed.tasks = [];
+      if(!Array.isArray(parsed.bins) || parsed.bins.length === 0) parsed.bins = DEFAULT_BINS.slice();
+      if(typeof parsed.focus !== "object") parsed.focus = null;
+      return parsed;
+    }catch(e){
+      console.error("Failed to load state, starting fresh.", e);
+      return { tasks: [], bins: DEFAULT_BINS.slice(), focus: null };
+    }
+  }
+
+  function saveState(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+
+  var state = loadState();
+
+  /* ---------------- Helpers ---------------- */
+  function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+
+  function formatMinutes(m){
+    if(m < 60) return m + " min";
+    var h = Math.floor(m/60), rem = m % 60;
+    if(rem === 0) return h + (h === 1 ? " hr" : " hrs");
+    return h + "h " + rem + "m";
+  }
+
+  function formatClock(totalSeconds){
+    var s = Math.max(0, Math.round(totalSeconds));
+    var mm = Math.floor(s/60);
+    var ss = s % 60;
+    return (mm<10?"0":"")+mm + ":" + (ss<10?"0":"")+ss;
+  }
+
+  function showToast(msg){
+    var t = document.getElementById("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._tid);
+    showToast._tid = setTimeout(function(){ t.classList.remove("show"); }, 2200);
+  }
+
+  /* ---------------- Rendering: board ---------------- */
+  var board = document.getElementById("board");
+
+  function render(){
+    board.innerHTML = "";
+
+    var bins = state.bins.slice().sort(function(a,b){ return a-b; });
+    var usedMinutes = {};
+    bins.forEach(function(m){ usedMinutes[m] = true; });
+
+    if(state.tasks.length === 0){
+      var empty = document.createElement("div");
+      empty.className = "global-empty";
+      empty.style.flex = "1 1 100%";
+      empty.innerHTML = "<h2>The goblin hungers</h2><p>Drop in a few neglected tasks. When ten minutes unexpectedly appear, the goblin will present a suitable offering.</p>";
+      board.appendChild(empty);
+      renderMiniChip();
+      return;
+    }
+
+    bins.forEach(function(minutes, idx){
+      var norm = bins.length > 1 ? idx/(bins.length-1) : 1;
+      board.appendChild(renderColumn(minutes, norm, false));
+    });
+
+    var orphanTasks = state.tasks.filter(function(t){ return !usedMinutes[t.bin]; });
+    if(orphanTasks.length > 0){
+      board.appendChild(renderColumn(null, 0.4, true, orphanTasks));
+    }
+
+    renderMiniChip();
+  }
+
+  function renderColumn(minutes, norm, isUnsorted, orphanTasks){
+    var col = document.createElement("section");
+    col.className = "column" + (isUnsorted ? " unsorted" : "");
+    col.style.setProperty("--norm", norm.toFixed(2));
+
+    var tasks = isUnsorted ? orphanTasks : state.tasks.filter(function(t){ return t.bin === minutes; });
+
+    var header = document.createElement("div");
+    header.className = "column-header";
+
+    var icon = document.createElement("div");
+    icon.className = "pocket-icon";
+    header.appendChild(icon);
+
+    var titleWrap = document.createElement("div");
+    titleWrap.className = "column-title";
+    var dur = document.createElement("div");
+    dur.className = "dur";
+    dur.textContent = isUnsorted ? "Unsorted" : formatMinutes(minutes);
+    var count = document.createElement("div");
+    count.className = "count";
+    count.textContent = tasks.length + (tasks.length === 1 ? " task" : " tasks");
+    titleWrap.appendChild(dur);
+    titleWrap.appendChild(count);
+    header.appendChild(titleWrap);
+
+    if(!isUnsorted){
+      var addBtn = document.createElement("button");
+      addBtn.className = "column-add";
+      addBtn.textContent = "+";
+      addBtn.title = "Add a " + formatMinutes(minutes) + " task";
+      addBtn.setAttribute("aria-label", "Add a " + formatMinutes(minutes) + " task");
+      addBtn.addEventListener("click", function(){ openAddModal(minutes); });
+      header.appendChild(addBtn);
+    }
+
+    col.appendChild(header);
+
+    var list = document.createElement("div");
+    list.className = "task-list";
+
+    if(tasks.length === 0){
+      var emptyPocket = document.createElement("div");
+      emptyPocket.className = "empty-pocket";
+      emptyPocket.textContent = "Empty pocket - nothing waiting here.";
+      list.appendChild(emptyPocket);
+    }else{
+      tasks.forEach(function(task){
+        var card = document.createElement("button");
+        card.className = "task-card" + (state.focus && state.focus.taskId === task.id ? " active" : "");
+        card.textContent = task.title;
+        card.addEventListener("click", function(){ startFocus(task.id, isUnsorted ? task.bin : minutes); });
+        list.appendChild(card);
+      });
+    }
+
+    col.appendChild(list);
+    return col;
+  }
+
+  /* ---------------- Add task modal ---------------- */
+  var addOverlay = document.getElementById("addOverlay");
+  var taskTitleInput = document.getElementById("taskTitleInput");
+  var binPicker = document.getElementById("binPicker");
+  var selectedBin = null;
+
+  function openAddModal(preselectMinutes){
+    var bins = state.bins.slice().sort(function(a,b){ return a-b; });
+    selectedBin = preselectMinutes || bins[0];
+    binPicker.innerHTML = "";
+    bins.forEach(function(m){
+      var opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = "bin-option" + (m === selectedBin ? " selected" : "");
+      opt.textContent = formatMinutes(m);
+      opt.addEventListener("click", function(){
+        selectedBin = m;
+        Array.prototype.forEach.call(binPicker.children, function(c){ c.classList.remove("selected"); });
+        opt.classList.add("selected");
+      });
+      binPicker.appendChild(opt);
+    });
+    taskTitleInput.value = "";
+    addOverlay.hidden = false;
+    setTimeout(function(){ taskTitleInput.focus(); }, 10);
+  }
+
+  function closeAddModal(){ addOverlay.hidden = true; }
+
+  document.getElementById("openAdd").addEventListener("click", function(){ openAddModal(); });
+  document.getElementById("cancelAdd").addEventListener("click", closeAddModal);
+  document.getElementById("confirmAdd").addEventListener("click", function(){
+    var title = taskTitleInput.value.trim();
+    if(!title){ taskTitleInput.focus(); return; }
+    state.tasks.push({ id: uid(), title: title, bin: selectedBin, createdAt: Date.now() });
+    saveState();
+    closeAddModal();
+    render();
+    showToast("Nom nom nom ... Added to your " + formatMinutes(selectedBin) + " pocket.");
+  });
+  taskTitleInput.addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ document.getElementById("confirmAdd").click(); }
+  });
+
+  /* ---------------- Focus / countdown ---------------- */
+  var focusOverlay = document.getElementById("focusOverlay");
+  var focusCard = document.getElementById("focusCard");
+  var focusTitleEl = document.getElementById("focusTitle");
+  var focusBinEl = document.getElementById("focusBin");
+  var focusTimerEl = document.getElementById("focusTimer");
+  var ringProgress = document.getElementById("ringProgress");
+  var RING_CIRCUMFERENCE = 2 * Math.PI * 90;
+  var focusTickHandle = null;
+  var audioCtx = null;
+
+  function ensureAudio(){
+    try{
+      if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }catch(e){ /* audio not available, ignore */ }
+  }
+
+  function playChime(){
+    if(!audioCtx) return;
+    try{
+      var o = audioCtx.createOscillator();
+      var g = audioCtx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(880, audioCtx.currentTime);
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.18, audioCtx.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.7);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + 0.75);
+    }catch(e){ /* ignore */ }
+  }
+
+  function findTask(id){
+    for(var i=0;i<state.tasks.length;i++){ if(state.tasks[i].id === id) return state.tasks[i]; }
+    return null;
+  }
+
+  function startFocus(taskId, minutes){
+    var task = findTask(taskId);
+    if(!task) return;
+    ensureAudio();
+    state.focus = {
+      taskId: taskId,
+      bin: minutes,
+      durationSec: minutes * 60,
+      endsAt: Date.now() + minutes * 60 * 1000,
+      remainingSec: null,
+      minimized: false
+    };
+    saveState();
+    render();
+    openFocusOverlay();
+  }
+
+  function resumeFocusIfAny(){
+    if(!state.focus) return;
+    var task = findTask(state.focus.taskId);
+    if(!task){ state.focus = null; saveState(); return; }
+    if(state.focus.minimized){
+      renderMiniChip();
+    }else{
+      openFocusOverlay();
+    }
+  }
+
+  function getRemainingSec(){
+    if(!state.focus) return 0;
+    if(state.focus.endsAt){
+      return Math.max(0, (state.focus.endsAt - Date.now()) / 1000);
+    }
+    return state.focus.remainingSec || 0;
+  }
+
+  function openFocusOverlay(){
+    if(!state.focus) return;
+    state.focus.minimized = false;
+    saveState();
+    var task = findTask(state.focus.taskId);
+    if(!task){ closeFocusEntirely(); return; }
+    focusTitleEl.textContent = task.title;
+    focusBinEl.textContent = formatMinutes(state.focus.bin) + " pocket";
+    document.getElementById("focusPause").textContent = state.focus.endsAt ? "Pause" : "Resume";
+    focusOverlay.hidden = false;
+    hideMiniChip();
+    tickFocus();
+    clearInterval(focusTickHandle);
+    focusTickHandle = setInterval(tickFocus, 1000);
+  }
+
+  function tickFocus(){
+    if(!state.focus){ stopTicking(); return; }
+    var remaining = getRemainingSec();
+    var fraction = state.focus.durationSec > 0 ? remaining / state.focus.durationSec : 0;
+    var urgent = fraction <= 0.2;
+
+    if(!focusOverlay.hidden){
+      focusTimerEl.textContent = formatClock(remaining);
+      var offset = RING_CIRCUMFERENCE * (1 - fraction);
+      ringProgress.style.strokeDashoffset = offset;
+      focusCard.classList.toggle("urgent", urgent);
+      if(remaining <= 0){
+        focusBinEl.textContent = "Time's up";
+        document.getElementById("focusPause").disabled = true;
+      }else{
+        document.getElementById("focusPause").disabled = false;
+      }
+    }
+    if(state.focus.minimized){
+      updateMiniChipText(remaining);
+    }
+
+    if(remaining <= 0 && state.focus.endsAt){
+      state.focus.endsAt = null;
+      state.focus.remainingSec = 0;
+      saveState();
+      playChime();
+    }
+  }
+
+  function stopTicking(){
+    clearInterval(focusTickHandle);
+    focusTickHandle = null;
+  }
+
+  function closeFocusOverlayUI(){
+    focusOverlay.hidden = true;
+  }
+
+  function closeFocusEntirely(){
+    state.focus = null;
+    saveState();
+    stopTicking();
+    closeFocusOverlayUI();
+    hideMiniChip();
+    render();
+  }
+
+  document.getElementById("focusPause").addEventListener("click", function(){
+    if(!state.focus) return;
+    if(state.focus.endsAt){
+      state.focus.remainingSec = getRemainingSec();
+      state.focus.endsAt = null;
+      this.textContent = "Resume";
+    }else{
+      state.focus.endsAt = Date.now() + (state.focus.remainingSec || 0) * 1000;
+      state.focus.remainingSec = null;
+      this.textContent = "Pause";
+    }
+    saveState();
+    tickFocus();
+  });
+
+  document.getElementById("focusStop").addEventListener("click", function(){
+    closeFocusEntirely();
+    showToast("Timer stopped. Task is still in its pocket.");
+  });
+
+  document.getElementById("focusDone").addEventListener("click", function(){
+    if(!state.focus) return;
+    var id = state.focus.taskId;
+    state.tasks = state.tasks.filter(function(t){ return t.id !== id; });
+    state.focus = null;
+    saveState();
+    stopTicking();
+    closeFocusOverlayUI();
+    hideMiniChip();
+    render();
+    showToast("Nice — done. ✓");
+  });
+
+  document.getElementById("focusMinimize").addEventListener("click", function(){
+    if(!state.focus) return;
+    state.focus.minimized = true;
+    saveState();
+    closeFocusOverlayUI();
+    renderMiniChip();
+  });
+
+  /* ---------------- Mini floating chip ---------------- */
+  var miniChip = document.getElementById("miniChip");
+  var miniText = document.getElementById("miniText");
+  var miniTime = document.getElementById("miniTime");
+
+  function renderMiniChip(){
+    if(state.focus && state.focus.minimized){
+      var task = findTask(state.focus.taskId);
+      if(!task){ hideMiniChip(); return; }
+      miniText.textContent = task.title;
+      updateMiniChipText(getRemainingSec());
+      miniChip.hidden = false;
+      clearInterval(focusTickHandle);
+      focusTickHandle = setInterval(tickFocus, 1000);
+    }else{
+      hideMiniChip();
+    }
+  }
+
+  function updateMiniChipText(remaining){
+    miniTime.textContent = formatClock(remaining);
+  }
+
+  function hideMiniChip(){
+    miniChip.hidden = true;
+  }
+
+  miniChip.addEventListener("click", openFocusOverlay);
+
+  /* ---------------- Settings ---------------- */
+  var settingsOverlay = document.getElementById("settingsOverlay");
+  var binEditor = document.getElementById("binEditor");
+
+  function openSettings(){
+    renderBinEditor();
+    settingsOverlay.hidden = false;
+  }
+  function closeSettings(){ settingsOverlay.hidden = true; }
+
+  function renderBinEditor(){
+    binEditor.innerHTML = "";
+    var bins = state.bins.slice().sort(function(a,b){ return a-b; });
+    bins.forEach(function(m, i){
+      var row = document.createElement("div");
+      row.className = "bin-editor-row";
+      var input = document.createElement("input");
+      input.type = "number";
+      input.min = "1";
+      input.max = "600";
+      input.value = m;
+      input.dataset.idx = i;
+      row.appendChild(input);
+      var span = document.createElement("span");
+      span.textContent = "minutes";
+      row.appendChild(span);
+      binEditor.appendChild(row);
+    });
+  }
+
+  document.getElementById("openSettings").addEventListener("click", openSettings);
+  document.getElementById("closeSettings").addEventListener("click", closeSettings);
+
+  document.getElementById("saveBinsBtn").addEventListener("click", function(){
+    var inputs = binEditor.querySelectorAll("input");
+    var values = [];
+    var valid = true;
+    inputs.forEach(function(inp){
+      var v = parseInt(inp.value, 10);
+      if(isNaN(v) || v <= 0){ valid = false; return; }
+      values.push(v);
+    });
+    if(!valid || values.length === 0){
+      showToast("Pocket sizes must be positive numbers.");
+      return;
+    }
+    var unique = Array.from(new Set(values)).sort(function(a,b){ return a-b; });
+    state.bins = unique;
+    saveState();
+    render();
+    showToast("Pocket sizes updated.");
+  });
+
+  document.getElementById("resetBinsBtn").addEventListener("click", function(){
+    state.bins = DEFAULT_BINS.slice();
+    saveState();
+    renderBinEditor();
+    render();
+    showToast("Pocket sizes reset.");
+  });
+
+  document.getElementById("clearAllBtn").addEventListener("click", function(){
+    if(state.tasks.length === 0){ showToast("There's nothing to delete."); return; }
+    if(confirm("Delete all tasks? This can't be undone.")){
+      state.tasks = [];
+      state.focus = null;
+      saveState();
+      stopTicking();
+      closeFocusOverlayUI();
+      hideMiniChip();
+      render();
+      showToast("All tasks deleted.");
+    }
+  });
+
+  /* ---------------- Backup: export / import ---------------- */
+  document.getElementById("exportBtn").addEventListener("click", function(){
+    var payload = {
+      exportedAt: new Date().toISOString(),
+      bins: state.bins,
+      tasks: state.tasks
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    var stamp = new Date().toISOString().slice(0,10);
+    a.href = url;
+    a.download = "pocket-tasks-backup-" + stamp + ".json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast("Backup downloaded.");
+  });
+
+  var importFile = document.getElementById("importFile");
+  document.getElementById("importBtn").addEventListener("click", function(){ importFile.click(); });
+  importFile.addEventListener("change", function(e){
+    var file = e.target.files && e.target.files[0];
+    if(!file) return;
+    var reader = new FileReader();
+    reader.onload = function(){
+      try{
+        var data = JSON.parse(reader.result);
+        if(!Array.isArray(data.tasks)) throw new Error("Invalid backup file: missing tasks list.");
+        var bins = Array.isArray(data.bins) && data.bins.length ? data.bins : DEFAULT_BINS.slice();
+        var tasks = data.tasks.filter(function(t){ return t && typeof t.title === "string" && typeof t.bin === "number"; })
+          .map(function(t){ return { id: t.id || uid(), title: t.title, bin: t.bin, createdAt: t.createdAt || Date.now() }; });
+        state.bins = bins;
+        state.tasks = tasks;
+        state.focus = null;
+        saveState();
+        stopTicking();
+        closeFocusOverlayUI();
+        hideMiniChip();
+        render();
+        closeSettings();
+        showToast("Backup restored — " + tasks.length + " tasks loaded.");
+      }catch(err){
+        alert("Couldn't read that file as a Pocket Tasks backup.\n\n" + err.message);
+      }
+      importFile.value = "";
+    };
+    reader.readAsText(file);
+  });
+
+  /* ---------------- Global key handling ---------------- */
+  document.addEventListener("keydown", function(e){
+    if(e.key !== "Escape") return;
+    if(!addOverlay.hidden) closeAddModal();
+    else if(!settingsOverlay.hidden) closeSettings();
+    else if(!focusOverlay.hidden && state.focus){
+      state.focus.minimized = true;
+      saveState();
+      closeFocusOverlayUI();
+      renderMiniChip();
+    }
+  });
+
+  /* ---------------- Init ---------------- */
+  render();
+  resumeFocusIfAny();
+
+})();
+</script>
+</body>
+</html>
